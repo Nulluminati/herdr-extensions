@@ -205,10 +205,12 @@ def prompt_directory(message: str = "Repository directory (Tab completes; empty 
         readline.parse_and_bind(binding)
         try:
             try:
-                value = input(message).strip()
+                # A space can start or end a directory name, and the completion offers
+                # such a name with its space. Only a line without content cancels.
+                value = input(message)
             except (EOFError, KeyboardInterrupt):
                 return None
-            if not value:
+            if not value.strip():
                 return None
             directory = expanded_directory(Path(value))
             return directory if directory.is_absolute() else current_directory() / directory

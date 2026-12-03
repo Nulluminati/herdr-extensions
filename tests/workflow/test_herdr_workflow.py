@@ -398,6 +398,47 @@ workspace = {{"workspace_id": "w1", "label": label.decode("utf-8", "replace")}}
 """
 
 
+class DirectoryPromptTests(unittest.TestCase):
+    """A space can start or end a directory name, so the prompt keeps the line as typed."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.projects = Path(temporary.name).resolve()
+        for name in ("lead", " lead"):
+            (self.projects / name).mkdir()
+
+    def prompt(self, typed: str) -> Path | None:
+        with (
+            patch.object(herdr_workflow, "terminal_stdio", nullcontext),
+            patch("builtins.input", return_value=typed),
+            patch.object(herdr_workflow, "current_directory", return_value=self.projects),
+        ):
+            return herdr_workflow.prompt_directory()
+
+    def completions(self, typed: str) -> list[str]:
+        with patch.object(herdr_workflow, "current_directory", return_value=self.projects):
+            return herdr_workflow.directory_completions(typed)
+
+    def test_completion_offers_the_directory_that_starts_with_a_space(self):
+        self.assertEqual(self.completions(" "), [" lead/"])
+
+    def test_completed_directory_that_starts_with_a_space_keeps_the_space(self):
+        completed = self.completions(" ")[0]
+        self.assertEqual(self.prompt(completed), self.projects / " lead")
+
+    def test_prompt_keeps_a_trailing_space(self):
+        (self.projects / "lead").rmdir()
+        (self.projects / "lead ").mkdir()
+        self.assertEqual(self.prompt("lead "), self.projects / "lead ")
+
+    def test_plain_relative_path_names_the_directory(self):
+        self.assertEqual(self.prompt("lead/"), self.projects / "lead")
+
+    def test_only_whitespace_cancels(self):
+        self.assertIsNone(self.prompt("   "))
+
+
 class LocaleTests(unittest.TestCase):
     """A repository path that is valid UTF-8 opens the same workflow whatever the locale is."""
 
