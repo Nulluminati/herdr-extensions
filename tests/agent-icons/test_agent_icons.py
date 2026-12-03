@@ -5,14 +5,16 @@ import os
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from support.paths import PLUGINS
+from support.paths import PLUGINS, ROOT
 from support.scripts import load_script
 
 agent_icons = load_script("agent-icons", "agent_icons")
+FIXTURES = ROOT / "tests/agent-icons/fixtures"
 
 
 class AgentIconsTests(unittest.TestCase):
@@ -73,6 +75,33 @@ class AgentIconsTests(unittest.TestCase):
                 "w1:p2": ["--token", "agent_icon="],
             },
         )
+
+    def test_agents_that_report_their_own_label_get_their_font_mark(self):
+        # Herdr has no detector for Crush, Kimchi, GLM, DeepSeek or GPT. A pane
+        # reports the label over the socket instead, and the font has the mark.
+        self.agents = [
+            {"pane_id": "w1:p1", "agent": "crush"},
+            {"pane_id": "w1:p2", "agent": "kimchi"},
+            {"pane_id": "w1:p3", "agent": "glm"},
+            {"pane_id": "w1:p4", "agent": "deepseek"},
+            {"pane_id": "w1:p5", "agent": "gpt"},
+        ]
+        self.run_main()
+        self.assertEqual(
+            self.reports(),
+            {
+                "w1:p1": ["--token", "agent_icon=\ue1ba"],
+                "w1:p2": ["--token", "agent_icon=\ue1b8"],
+                "w1:p3": ["--token", "agent_icon=\ue1b7"],
+                "w1:p4": ["--token", "agent_icon=\ue1ad"],
+                "w1:p5": ["--token", "agent_icon=\ue1af"],
+            },
+        )
+
+    def test_logos_cover_every_mark_the_font_carries(self):
+        fixtures = tomllib.loads((FIXTURES / "codepoints.toml").read_text(encoding="utf-8"))
+        written = {agent: f"{ord(glyph):04X}" for agent, glyph in agent_icons.LOGOS.items()}
+        self.assertEqual(written, fixtures["glyphs"])
 
     def test_font_missing_clears_every_token(self):
         self.font = "DejaVu Sans"

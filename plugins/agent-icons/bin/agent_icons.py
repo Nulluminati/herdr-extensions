@@ -33,7 +33,9 @@ LOGOS = {
     "hermes": "",
     "cursor": "",
     "copilot": "",
+    "deepseek": "\ue1ad",
     "gemini": "",
+    "gpt": "\ue1af",
     "qwen": "",
     "grok": "",
     "agy": "",
@@ -41,7 +43,10 @@ LOGOS = {
     "amp": "",
     "devin": "",
     "qodercli": "",
+    "glm": "\ue1b7",
+    "kimchi": "\ue1b8",
     "muse": "",
+    "crush": "\ue1ba",
 }
 
 
