@@ -439,6 +439,41 @@ class DirectoryPromptTests(unittest.TestCase):
         self.assertIsNone(self.prompt("   "))
 
 
+def fake_launcher(base: Path, repository_names: list[str]) -> tuple[Path, dict[str, str]]:
+    """Create fake herdr, herdr-plus and zoxide plus bare repositories, for a launcher run as its own process."""
+    record = base / "record"
+    record.mkdir()
+    config = base / "config"
+    (config / "projects").mkdir(parents=True)
+    (config / "projects" / "implementation.toml").write_text(TEMPLATE, encoding="utf-8")
+    bin_directory = base / "bin"
+    plus_root = base / "plus"
+    (plus_root / "bin").mkdir(parents=True)
+    bin_directory.mkdir()
+    for path, source in (
+        (bin_directory / "herdr", FAKE_HERDR),
+        (plus_root / "bin" / "herdr-plus", FAKE_HERDR_PLUS),
+        (bin_directory / "zoxide", "#!/bin/sh\n"),
+    ):
+        path.write_text(source.format(python=sys.executable))
+        path.chmod(0o755)
+    for name in repository_names:
+        repository = base / name
+        repository.mkdir()
+        subprocess.run(["git", "init", "--quiet", str(repository)], check=True)
+    environment = {
+        "PATH": f"{bin_directory}:{os.environ['PATH']}",
+        "HOME": str(base / "home"),
+        "HERDR_ENV": "1",
+        "FAKE_RECORD": str(record),
+        "FAKE_CONFIG": str(config),
+        "FAKE_PLUS_ROOT": str(plus_root),
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_CONFIG_NOSYSTEM": "1",
+    }
+    return record, environment
+
+
 class LocaleTests(unittest.TestCase):
     """A repository path that is valid UTF-8 opens the same workflow whatever the locale is."""
 
@@ -446,37 +481,10 @@ class LocaleTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         base = Path(temporary.name).resolve()
-        self.record = base / "record"
-        self.record.mkdir()
-        config = base / "config"
-        (config / "projects").mkdir(parents=True)
-        (config / "projects" / "implementation.toml").write_text(TEMPLATE, encoding="utf-8")
-        bin_directory = base / "bin"
-        plus_root = base / "plus"
-        (plus_root / "bin").mkdir(parents=True)
-        bin_directory.mkdir()
-        for path, source in (
-            (bin_directory / "herdr", FAKE_HERDR),
-            (plus_root / "bin" / "herdr-plus", FAKE_HERDR_PLUS),
-            (bin_directory / "zoxide", "#!/bin/sh\n"),
-        ):
-            path.write_text(source.format(python=sys.executable))
-            path.chmod(0o755)
+        self.record, self.environment = fake_launcher(base, ["café-repo"])
         # A name that is valid UTF-8 but not ASCII, as Git prints it.
         self.repository_bytes = os.fsencode(base) + "/café-repo".encode()
-        os.mkdir(self.repository_bytes)
-        subprocess.run([b"git", b"init", b"--quiet", self.repository_bytes], check=True)
         self.label = b"implementation \xc2\xb7 " + self.repository_bytes
-        self.environment = {
-            "PATH": f"{bin_directory}:{os.environ['PATH']}",
-            "HOME": str(base / "home"),
-            "HERDR_ENV": "1",
-            "FAKE_RECORD": str(self.record),
-            "FAKE_CONFIG": str(config),
-            "FAKE_PLUS_ROOT": str(plus_root),
-            "GIT_CONFIG_GLOBAL": os.devnull,
-            "GIT_CONFIG_NOSYSTEM": "1",
-        }
 
     def run_open(self, locale: dict[str, str]) -> subprocess.CompletedProcess:
         environment = {**self.environment, **locale}
@@ -507,6 +515,54 @@ class LocaleTests(unittest.TestCase):
         if "de_DE.iso88591" not in subprocess.run(["locale", "-a"], capture_output=True, text=True).stdout.split():
             self.skipTest("No Latin-1 locale is installed")
         self.assert_opens({"LC_ALL": "de_DE.iso88591"})
+
+
+class TrailingWhitespaceTests(unittest.TestCase):
+    """Herdr Plus trims the open argument before it looks the project up, so a
+    name that ends with whitespace can never match its own workspace label."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.base = Path(temporary.name).resolve()
+        self.record, self.environment = fake_launcher(self.base, ["trail ", "nbsp\xa0", "two words"])
+
+    def run_open(self, name: str) -> subprocess.CompletedProcess:
+        script = PLUGINS / "workflow" / "bin" / "herdr_workflow.py"
+        return subprocess.run(
+            [
+                os.fsencode(sys.executable),
+                os.fsencode(script),
+                b"open",
+                b"implementation",
+                os.fsencode(self.base / name),
+            ],
+            env={key.encode(): value.encode() for key, value in self.environment.items()},
+            capture_output=True,
+        )
+
+    def test_a_trailing_space_refuses_and_names_the_name(self):
+        result = self.run_open("trail ")
+        self.assertEqual(
+            result.stderr.decode(),
+            "herdr-workflow: Herdr Plus cannot open a directory whose name ends with whitespace: 'trail '\n",
+        )
+        self.assertEqual(result.returncode, 1)
+        # The refusal happens before Herdr Plus is called, so no open argument reaches it.
+        self.assertFalse((self.record / "label").exists())
+        self.assertFalse((self.record / "workspaces.json").exists())
+
+    def test_a_trailing_no_break_space_refuses_the_same_way(self):
+        result = self.run_open("nbsp\xa0")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("'nbsp\\xa0'", result.stderr.decode())
+        self.assertFalse((self.record / "label").exists())
+
+    def test_an_internal_space_still_opens(self):
+        result = self.run_open("two words")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        label = f"implementation · {self.base / 'two words'}".encode()
+        self.assertEqual((self.record / "label").read_bytes(), label)
 
 
 class PullRequestReferenceTests(unittest.TestCase):

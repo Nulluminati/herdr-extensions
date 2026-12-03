@@ -388,6 +388,11 @@ def open_workflow(profile: str, directory: Path | None = None) -> str:
     text = workflow_template(profile)
     repository = repository_root(directory if directory is not None else current_directory())
     label = workspace_label(profile, repository)
+    # Herdr Plus trims the open argument before it looks the project up, so a label that
+    # changes when trimmed can never match the workspace it names. Refuse it here, where
+    # the message can name the directory, instead of Herdr Plus's repeated-label error.
+    if label != label.strip():
+        raise WorkflowError(f"Herdr Plus cannot open a directory whose name ends with whitespace: {repository.name!r}")
     rendered = render_template(text, label)
     workspaces = herdr_workspaces()
     for workspace in workspaces:
