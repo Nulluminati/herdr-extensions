@@ -46,7 +46,9 @@ LOGOS = {
 
 
 def command(argv: list[str]):
-    return subprocess.run(argv, check=True, capture_output=True, text=True, timeout=30)
+    # Herdr replies in UTF-8, which a locale that is not UTF-8 cannot decode.
+    # surrogateescape keeps such a byte in the string instead of raising.
+    return subprocess.run(argv, check=True, capture_output=True, text=True, errors="surrogateescape", timeout=30)
 
 
 def herdr_bin() -> str:

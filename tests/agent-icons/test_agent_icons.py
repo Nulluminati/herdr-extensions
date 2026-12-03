@@ -147,6 +147,11 @@ if arguments[:2] == [b"agent", b"list"]:
     sys.stdout.buffer.write(
         b'{{"result": {{"agents": [{{"pane_id": "w1:p1", "agent": "claude", "label": "caf\\xc3\\xa9"}}]}}}}'
     )
+elif arguments[:2] == [b"pane", b"get"]:
+    # The pane that the event names, with a label that is not ASCII.
+    sys.stdout.buffer.write(
+        b'{{"result": {{"pane": {{"pane_id": "w1:p1", "agent": "claude", "label": "caf\\xc3\\xa9"}}}}}}'
+    )
 elif arguments[:2] == [b"pane", b"report-metadata"]:
     (record / "report").write_bytes(b"\\0".join(arguments))
     sys.stdout.buffer.write(b"{{}}")
@@ -206,6 +211,23 @@ class LocaleTests(unittest.TestCase):
         if "de_DE.iso88591" not in subprocess.run(["locale", "-a"], capture_output=True, text=True).stdout.split():
             self.skipTest("No Latin-1 locale is installed")
         self.assert_logo({"LC_ALL": "de_DE.iso88591"})
+
+    def test_ascii_locale_event_path(self):
+        # The pane get reply for a detected agent must decode under a locale
+        # that is not UTF-8 too.
+        event = json.dumps({"event": "pane.agent_detected", "data": {"pane": {"pane_id": "w1:p1"}}})
+        self.assert_logo(
+            {"LC_ALL": "C", "PYTHONCOERCECLOCALE": "0", "PYTHONUTF8": "0", "HERDR_PLUGIN_EVENT_JSON": event}
+        )
+
+
+class CommandTests(unittest.TestCase):
+    def test_reply_the_locale_cannot_decode_does_not_raise(self):
+        # Herdr replies in UTF-8, which a locale that is not UTF-8 cannot decode.
+        # 0xff is not UTF-8 either, so it stands for such a byte under any locale.
+        script = r"""import sys; sys.stdout.buffer.write(b'{"label": "\xff - build"}')"""
+        reply = json.loads(agent_icons.command([sys.executable, "-c", script]).stdout)
+        self.assertEqual(reply["label"].encode(errors="surrogateescape"), b"\xff - build")
 
 
 if __name__ == "__main__":
