@@ -206,6 +206,31 @@ class AgentIconsTests(unittest.TestCase):
                 agent_icons.report("w1:p1", "a")
         self.assertEqual(self.sequences(), [1000, 1000, 1000])
 
+    def test_missing_state_dir_reports_with_the_clock(self):
+        os.environ.pop("HERDR_PLUGIN_STATE_DIR")
+        with patch.object(agent_icons.time, "time_ns", return_value=1000):
+            agent_icons.report("w1:p1", "a")
+        self.assertEqual(self.sequences(), [1000])
+
+    def test_missing_state_folder_is_created(self):
+        os.environ["HERDR_PLUGIN_STATE_DIR"] = str(self.state / "made" / "later")
+        with patch.object(agent_icons.time, "time_ns", return_value=1000):
+            agent_icons.report("w1:p1", "a")
+        self.assertEqual(self.sequences(), [1000])
+        self.assertTrue((self.state / "made" / "later" / "sequence.json").exists())
+
+    def test_main_keeps_sequences_rising_when_the_clock_steps_back(self):
+        # Every report of a run must land, also after the wall clock steps back.
+        now = 2_000_000_000_000_000_000
+        with patch.object(agent_icons.time, "time_ns", return_value=now):
+            self.run_main()
+        with patch.object(agent_icons.time, "time_ns", return_value=now - 3600 * 10**9):
+            self.run_main()
+        first, second, third, fourth = self.sequences()
+        self.assertLess(first, second)
+        self.assertLess(second, third)
+        self.assertLess(third, fourth)
+
 
 # Fake programs for a plugin run as its own process. The fake Herdr writes raw
 # UTF-8 and records the raw bytes it receives, so a test sees what a real

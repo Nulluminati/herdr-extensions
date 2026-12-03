@@ -85,6 +85,14 @@ There is nothing to do after the install. The plugin writes the token for every 
 
 Run the `Agent icons: refresh` action (`nulluminati.agent-icons.refresh`) after you install the font or link the plugin.
 
+## State
+
+The plugin keeps its state in the plugin state folder, `~/.local/state/herdr/plugins/nulluminati.agent-icons/`:
+
+| File | Content |
+|---|---|
+| `sequence.json` | The last `--seq` value sent to Herdr. Each report uses a higher value, also after the clock steps back. All hook runs share it. |
+
 ## Known limits
 
 - Font only. When `fc-match` does not find the font, the plugin clears the token and shows no icon. There is no text fallback.

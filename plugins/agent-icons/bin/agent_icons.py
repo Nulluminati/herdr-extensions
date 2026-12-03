@@ -111,7 +111,13 @@ def next_sequence() -> int:
     Herdr ignores a report whose --seq is not above the last one it took from
     this source for the pane, and the `herdr` call still succeeds. The sequence
     follows the clock but never falls. The state folder keeps it across runs."""
-    path = Path(os.environ["HERDR_PLUGIN_STATE_DIR"]) / "sequence.json"
+    directory = os.environ.get("HERDR_PLUGIN_STATE_DIR")
+    if not directory:
+        # No state folder outside Herdr, so a manual run reports with the clock.
+        return time.time_ns()
+    path = Path(directory) / "sequence.json"
+    # Herdr makes the folder; make it here when a path misses it.
+    path.parent.mkdir(parents=True, exist_ok=True)
     with os.fdopen(os.open(path, os.O_RDWR | os.O_CREAT, 0o644), "r+") as handle:
         # Hook runs for other sessions share the file, so read and write it under a lock.
         fcntl.flock(handle, fcntl.LOCK_EX)
