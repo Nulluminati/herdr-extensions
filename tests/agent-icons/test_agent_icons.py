@@ -77,8 +77,8 @@ class AgentIconsTests(unittest.TestCase):
         )
 
     def test_agents_that_report_their_own_label_get_their_font_mark(self):
-        # Herdr has no detector for Crush, Kimchi, GLM, DeepSeek or GPT. A pane
-        # reports the label over the socket instead, and the font has the mark.
+        # A pane can report any label itself with `pane report-agent`, so these
+        # five need no Herdr detector. The font has a mark for each label.
         self.agents = [
             {"pane_id": "w1:p1", "agent": "crush"},
             {"pane_id": "w1:p2", "agent": "kimchi"},
