@@ -6,6 +6,7 @@ import sys
 import tempfile
 import tomllib
 import unittest
+from contextlib import nullcontext
 from pathlib import Path
 from unittest.mock import patch
 
@@ -191,6 +192,77 @@ class CommandTests(unittest.TestCase):
     def test_output_that_is_not_utf8_keeps_its_bytes(self):
         result = herdr_workflow.command(["printf", "/tmp/\\377"])
         self.assertEqual(os.fsencode(result.stdout), b"/tmp/\xff")
+
+
+class UnknownUserPathTests(unittest.TestCase):
+    """A path with an unknown ~user leaves through the one-line error, not a Python traceback."""
+
+    UNKNOWN_USER = "~nosuchuser/repo"
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.config = Path(temporary.name)
+        (self.config / "projects").mkdir()
+        (self.config / "projects" / "implementation.toml").write_text(TEMPLATE, encoding="utf-8")
+        self.environment = patch.dict(os.environ, {"HERDR_ENV": "1"})
+        self.environment.start()
+        self.addCleanup(self.environment.stop)
+        os.environ.pop("HERDR_PLUS_WORKDIR", None)
+        # The template comes from Herdr Plus, and zoxide is only needed after the path is known.
+        config_directory = patch.object(herdr_workflow, "herdr_plus_config_dir", return_value=self.config)
+        config_directory.start()
+        self.addCleanup(config_directory.stop)
+        which = patch.object(herdr_workflow.shutil, "which", return_value="/usr/bin/zoxide")
+        which.start()
+        self.addCleanup(which.stop)
+
+    def assert_unknown_user(self, raised):
+        self.assertIn("unknown user", str(raised.exception))
+        self.assertIn(self.UNKNOWN_USER, str(raised.exception))
+
+    def test_main_returns_one_line_for_a_path_given_as_the_argument(self):
+        with patch("sys.stderr", new_callable=io.StringIO) as stderr:
+            self.assertEqual(herdr_workflow.main(["open", "implementation", self.UNKNOWN_USER]), 1)
+        self.assertEqual(
+            stderr.getvalue(),
+            f"herdr-workflow: Cannot use a path with an unknown user: {self.UNKNOWN_USER}\n",
+        )
+
+    def test_main_returns_one_line_for_a_path_typed_at_the_prompt(self):
+        with (
+            patch.object(herdr_workflow, "terminal_stdio", nullcontext),
+            patch("builtins.input", return_value=self.UNKNOWN_USER),
+            patch("sys.stderr", new_callable=io.StringIO) as stderr,
+        ):
+            self.assertEqual(herdr_workflow.main(["open", "implementation", herdr_workflow.DIRECTORY_PROMPT]), 1)
+        self.assertEqual(
+            stderr.getvalue(),
+            f"herdr-workflow: Cannot use a path with an unknown user: {self.UNKNOWN_USER}\n",
+        )
+
+    def test_repository_root_names_the_unknown_user(self):
+        for value in (self.UNKNOWN_USER, "~+", "~-"):
+            with self.subTest(value=value):
+                with self.assertRaises(herdr_workflow.WorkflowError) as raised:
+                    herdr_workflow.repository_root(Path(value))
+                self.assertIn("unknown user", str(raised.exception))
+                self.assertIn(value, str(raised.exception))
+
+    def test_current_directory_names_the_unknown_user(self):
+        with patch.dict(os.environ, {"HERDR_PLUS_WORKDIR": self.UNKNOWN_USER}):
+            with self.assertRaises(herdr_workflow.WorkflowError) as raised:
+                herdr_workflow.current_directory()
+        self.assert_unknown_user(raised)
+
+    def test_create_project_names_the_unknown_user(self):
+        # A caller can run the launcher with Git variables set, which create_project refuses.
+        with patch.dict(os.environ):
+            for variable in (key for key in os.environ if key.startswith("GIT_")):
+                os.environ.pop(variable)
+            with self.assertRaises(herdr_workflow.WorkflowError) as raised:
+                herdr_workflow.create_project(Path(self.UNKNOWN_USER))
+        self.assert_unknown_user(raised)
 
 
 class NonUtf8RepositoryTests(unittest.TestCase):

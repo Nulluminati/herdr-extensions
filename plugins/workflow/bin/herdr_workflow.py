@@ -57,17 +57,29 @@ def command(argv: list[str], env: dict[str, str] | None = None, timeout: float =
         raise WorkflowError(f"{argv[0]} did not finish within {timeout:g} seconds") from error
 
 
+def expanded_directory(path: Path) -> Path:
+    """Expand a leading ~ in a path that a user typed or that Herdr supplied.
+
+    Path.expanduser raises RuntimeError for an unknown user name, and for the shell
+    idioms ~+ and ~-. The launcher reports that as its one-line error, not a traceback.
+    """
+    try:
+        return path.expanduser()
+    except RuntimeError as error:
+        raise WorkflowError(f"Cannot use a path with an unknown user: {path}") from error
+
+
 def current_directory() -> Path:
     if "HERDR_PLUS_WORKDIR" in os.environ:
         value = os.environ["HERDR_PLUS_WORKDIR"]
         if not value:
             raise WorkflowError("Herdr did not supply the invoking directory")
-        return Path(value).expanduser()
+        return expanded_directory(Path(value))
     return Path.cwd()
 
 
 def repository_root(directory: Path) -> Path:
-    directory = directory.expanduser().resolve()
+    directory = expanded_directory(directory).resolve()
     if any(ord(character) < 32 or ord(character) == 127 for character in str(directory)):
         raise WorkflowError("Directory names must not contain control characters")
     if not directory.is_dir():
@@ -198,7 +210,7 @@ def prompt_directory(message: str = "Repository directory (Tab completes; empty 
                 return None
             if not value:
                 return None
-            directory = Path(value).expanduser()
+            directory = expanded_directory(Path(value))
             return directory if directory.is_absolute() else current_directory() / directory
         finally:
             readline.set_completer(original)
@@ -427,7 +439,7 @@ def create_project(directory: Path) -> str:
     for variable in GIT_REDIRECT_VARIABLES:
         if variable in os.environ:
             raise WorkflowError(f"Unset {variable} before creating a project")
-    directory = directory.expanduser()
+    directory = expanded_directory(directory)
     if not directory.is_absolute():
         directory = current_directory() / directory
     if any(ord(character) < 32 or ord(character) == 127 for character in str(directory)):
