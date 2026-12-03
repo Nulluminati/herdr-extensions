@@ -21,6 +21,19 @@ DIRECTORY_VARIABLE = "HERDR_WORKFLOW_DIRECTORY"
 DIRECTORY_PROMPT = "Enter another directory..."
 WORKFLOW_PROFILES = ("implementation", "top-level", "local-review", "pr-review")
 COMMAND_TIMEOUT_SECONDS = 120
+# These variables redirect Git at another repository, work tree or object store.
+# Git queries for a directory run without them, so an exported variable cannot
+# name another repository. create_project refuses them: they can move Git
+# metadata outside the new project.
+GIT_REDIRECT_VARIABLES = (
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_COMMON_DIR",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_NAMESPACE",
+)
 # A sidebar report is a small call to the local Herdr server. One that stalls must not hold the startup refresh.
 REPORT_TIMEOUT_SECONDS = 5
 
@@ -59,7 +72,8 @@ def repository_root(directory: Path) -> Path:
         raise WorkflowError("Directory names must not contain control characters")
     if not directory.is_dir():
         raise WorkflowError(f"Directory does not exist: {directory}")
-    result = command(["git", "-C", str(directory), "rev-parse", "--show-toplevel"])
+    env = {key: value for key, value in os.environ.items() if key not in GIT_REDIRECT_VARIABLES}
+    result = command(["git", "-C", str(directory), "rev-parse", "--show-toplevel"], env)
     root = Path(result.stdout.rstrip("\n")).resolve()
     try:
         str(root).encode("utf-8")
@@ -402,16 +416,7 @@ def create_project(directory: Path) -> str:
     if not shutil.which("git"):
         raise WorkflowError("Git is required to create a project")
     workflow_template("implementation")
-    # These variables can redirect Git metadata outside the new project.
-    for variable in (
-        "GIT_DIR",
-        "GIT_WORK_TREE",
-        "GIT_COMMON_DIR",
-        "GIT_INDEX_FILE",
-        "GIT_OBJECT_DIRECTORY",
-        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-        "GIT_NAMESPACE",
-    ):
+    for variable in GIT_REDIRECT_VARIABLES:
         if variable in os.environ:
             raise WorkflowError(f"Unset {variable} before creating a project")
     directory = directory.expanduser()

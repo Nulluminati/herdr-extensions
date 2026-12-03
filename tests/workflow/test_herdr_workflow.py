@@ -221,6 +221,43 @@ class NonUtf8RepositoryTests(unittest.TestCase):
             self.assertEqual(herdr_workflow.list_repositories(), [self.good])
 
 
+class GitRedirectTests(unittest.TestCase):
+    """An exported GIT_WORK_TREE or GIT_DIR must not replace the repository that the launcher finds."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        base = Path(temporary.name).resolve()
+        self.other = base / "other"
+        self.target = base / "target"
+        for directory in (self.other, self.target):
+            directory.mkdir()
+            subprocess.run(["git", "init", "--quiet", str(directory)], check=True)
+
+    def redirect_environment(self):
+        return patch.dict(os.environ, {"GIT_DIR": str(self.other / ".git"), "GIT_WORK_TREE": str(self.other)})
+
+    def test_repository_root_names_the_repository_that_holds_the_directory(self):
+        with self.redirect_environment():
+            self.assertEqual(herdr_workflow.repository_root(self.target), self.target)
+
+    def test_list_repositories_keeps_each_repository(self):
+        real_command = herdr_workflow.command
+
+        def fake_command(argv, env=None, timeout=None):
+            if argv[0] == "zoxide":
+                stdout = f"{self.other}\n{self.target}\n"
+                return subprocess.CompletedProcess(argv, 0, stdout, "")
+            return real_command(argv, env)
+
+        with (
+            self.redirect_environment(),
+            patch.object(herdr_workflow, "command", fake_command),
+            patch.object(herdr_workflow, "current_directory", return_value=self.target),
+        ):
+            self.assertEqual(herdr_workflow.list_repositories(), [self.target, self.other])
+
+
 # Fake programs for a launcher run as its own process. Each one records the raw
 # bytes it receives, so a test sees what a real Herdr or Herdr Plus would get.
 FAKE_HERDR = """#!{python}
