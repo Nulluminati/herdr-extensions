@@ -73,7 +73,15 @@ def repository_root(directory: Path) -> Path:
     if not directory.is_dir():
         raise WorkflowError(f"Directory does not exist: {directory}")
     env = {key: value for key, value in os.environ.items() if key not in GIT_REDIRECT_VARIABLES}
-    result = command(["git", "-C", str(directory), "rev-parse", "--show-toplevel"], env)
+    try:
+        result = command(["git", "-C", str(directory), "rev-parse", "--show-toplevel"], env)
+    except WorkflowError as error:
+        # A work tree without its own .git is discoverable only through these variables.
+        # Name them, where Git's failure names nothing to unset.
+        present = [variable for variable in GIT_REDIRECT_VARIABLES if variable in os.environ]
+        if not present:
+            raise
+        raise WorkflowError(f"Unset {' and '.join(present)} before opening a workflow") from error
     root = Path(result.stdout.rstrip("\n")).resolve()
     try:
         str(root).encode("utf-8")

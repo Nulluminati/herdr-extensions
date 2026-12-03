@@ -74,6 +74,14 @@ class WorkflowTests(unittest.TestCase):
             herdr_workflow.launch_review_agent("local-review", "claude")
         execvp.assert_called_once_with("claude", ["claude", "--append-system-prompt", "Review.\n\nLocal."])
 
+    def test_create_project_refuses_git_redirect_variables(self):
+        with (
+            patch.object(herdr_workflow.shutil, "which", return_value="/usr/bin/zoxide"),
+            patch.dict(os.environ, {"GIT_WORK_TREE": "/tmp/elsewhere"}),
+        ):
+            with self.assertRaisesRegex(herdr_workflow.WorkflowError, "Unset GIT_WORK_TREE before creating a project"):
+                herdr_workflow.create_project(Path.home() / "brand-new-project")
+
     def test_refresh_sidebar_reports_workflow_workspaces_only(self):
         home = Path.home().resolve()
         self.workspaces = [
@@ -227,19 +235,43 @@ class GitRedirectTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        base = Path(temporary.name).resolve()
-        self.other = base / "other"
-        self.target = base / "target"
+        self.base = Path(temporary.name).resolve()
+        self.other = self.base / "other"
+        self.target = self.base / "target"
         for directory in (self.other, self.target):
             directory.mkdir()
-            subprocess.run(["git", "init", "--quiet", str(directory)], check=True)
+            subprocess.run(["git", "init", "--quiet", str(directory)], check=True, env=self.clean_env())
+
+    def clean_env(self):
+        # A Git hook exports GIT_DIR and GIT_INDEX_FILE, so Git must not inherit this environment.
+        return {key: value for key, value in os.environ.items() if key not in herdr_workflow.GIT_REDIRECT_VARIABLES}
 
     def redirect_environment(self):
         return patch.dict(os.environ, {"GIT_DIR": str(self.other / ".git"), "GIT_WORK_TREE": str(self.other)})
 
+    def work_tree_environment(self):
+        return patch.dict(os.environ, {"GIT_WORK_TREE": str(self.other)})
+
     def test_repository_root_names_the_repository_that_holds_the_directory(self):
         with self.redirect_environment():
             self.assertEqual(herdr_workflow.repository_root(self.target), self.target)
+
+    def test_repository_root_ignores_git_work_tree_without_git_dir(self):
+        with self.work_tree_environment():
+            self.assertEqual(herdr_workflow.repository_root(self.target), self.target)
+
+    def test_repository_root_names_the_variables_when_a_work_tree_has_no_repository(self):
+        # A bare repository can drive a work tree that has no .git of its own. Without the
+        # variables Git cannot discover that repository, so the launcher must name them.
+        bare = self.base / "dotfiles.git"
+        work = self.base / "work"
+        subprocess.run(["git", "init", "--bare", "--quiet", str(bare)], check=True, env=self.clean_env())
+        work.mkdir()
+        with patch.dict(os.environ, {"GIT_DIR": str(bare), "GIT_WORK_TREE": str(work)}):
+            with self.assertRaisesRegex(
+                herdr_workflow.WorkflowError, "Unset GIT_DIR and GIT_WORK_TREE before opening a workflow"
+            ):
+                herdr_workflow.repository_root(work)
 
     def test_list_repositories_keeps_each_repository(self):
         real_command = herdr_workflow.command
