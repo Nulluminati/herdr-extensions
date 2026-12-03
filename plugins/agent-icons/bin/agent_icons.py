@@ -8,11 +8,13 @@ With no event it covers every agent pane (startup and the refresh action).
 Driven by a Herdr event it covers only the pane that the event names.
 """
 
+import fcntl
 import json
 import os
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 TOKEN = "agent_icon"
 SOURCE = "nulluminati.agent-icons"
@@ -103,10 +105,32 @@ def targets() -> list[tuple[str, str | None]]:
     return [(agent["pane_id"], agent.get("agent")) for agent in agents if isinstance(agent.get("pane_id"), str)]
 
 
+def next_sequence() -> int:
+    """A --seq above every one sent before, even when the clock steps back.
+
+    Herdr ignores a report whose --seq is not above the last one it took from
+    this source for the pane, and the `herdr` call still succeeds. The sequence
+    follows the clock but never falls. The state folder keeps it across runs."""
+    path = Path(os.environ["HERDR_PLUGIN_STATE_DIR"]) / "sequence.json"
+    with os.fdopen(os.open(path, os.O_RDWR | os.O_CREAT, 0o644), "r+") as handle:
+        # Hook runs for other sessions share the file, so read and write it under a lock.
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        try:
+            last = int(json.loads(handle.read() or "{}").get("last", 0))
+        except (ValueError, TypeError, AttributeError):
+            # A damaged file falls back to the clock.
+            last = 0
+        sequence = max(time.time_ns(), last + 1)
+        handle.seek(0)
+        handle.truncate()
+        json.dump({"last": sequence}, handle)
+    return sequence
+
+
 def report(pane_id: str, glyph: str | None) -> None:
     change = ["--token", f"{TOKEN}={glyph}"] if glyph else ["--clear-token", TOKEN]
     command(
-        [herdr_bin(), "pane", "report-metadata", pane_id, "--source", SOURCE, "--seq", str(time.time_ns()), *change]
+        [herdr_bin(), "pane", "report-metadata", pane_id, "--source", SOURCE, "--seq", str(next_sequence()), *change]
     )
 
 

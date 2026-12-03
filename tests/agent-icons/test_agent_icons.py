@@ -24,6 +24,10 @@ class AgentIconsTests(unittest.TestCase):
         self.addCleanup(self.environment.stop)
         os.environ.pop("HERDR_BIN_PATH", None)
         os.environ.pop("HERDR_PLUGIN_EVENT_JSON", None)
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.state = Path(self.directory.name)
+        os.environ["HERDR_PLUGIN_STATE_DIR"] = str(self.state)
         self.calls = []
         self.font = "Herdr Agent Icons Max"
         self.agents = [
@@ -161,6 +165,46 @@ class AgentIconsTests(unittest.TestCase):
         self.run_main()
         self.assertIn("w1:p2", self.reports())
         self.assertIn("pane not found", self.stderr.getvalue())
+
+    def sequences(self):
+        return [int(argv[argv.index("--seq") + 1]) for argv in self.calls if argv[1:3] == ["pane", "report-metadata"]]
+
+    def test_report_carries_a_sequence(self):
+        agent_icons.report("w1:p1", "a")
+        (argv,) = self.calls
+        self.assertIn("--seq", argv)
+
+    def test_sequence_rises_after_the_clock_steps_back(self):
+        # Herdr ignores a report whose --seq is not above the last one it took.
+        now = 2_000_000_000_000_000_000
+        with patch.object(agent_icons.time, "time_ns", return_value=now):
+            agent_icons.report("w1:p1", "a")
+        with patch.object(agent_icons.time, "time_ns", return_value=now - 3600 * 10**9):
+            agent_icons.report("w1:p1", None)
+        first, second = self.sequences()
+        self.assertLess(first, second)
+
+    def test_sequence_follows_the_clock_when_it_is_ahead(self):
+        with patch.object(agent_icons.time, "time_ns", return_value=1000):
+            agent_icons.report("w1:p1", "a")
+        with patch.object(agent_icons.time, "time_ns", return_value=5000):
+            agent_icons.report("w1:p1", "a")
+        self.assertEqual(self.sequences(), [1000, 5000])
+
+    def test_sequence_rises_across_a_restart(self):
+        # A later hook run reads the last sequence from the state folder.
+        (self.state / "sequence.json").write_text(json.dumps({"last": 9000}))
+        with patch.object(agent_icons.time, "time_ns", return_value=1000):
+            agent_icons.report("w1:p1", "a")
+        self.assertEqual(self.sequences(), [9001])
+        self.assertEqual(json.loads((self.state / "sequence.json").read_text()), {"last": 9001})
+
+    def test_unreadable_sequence_file_falls_back_to_the_clock(self):
+        for content in ("not json", "[]", '{"last": "x"}'):
+            (self.state / "sequence.json").write_text(content)
+            with patch.object(agent_icons.time, "time_ns", return_value=1000):
+                agent_icons.report("w1:p1", "a")
+        self.assertEqual(self.sequences(), [1000, 1000, 1000])
 
 
 # Fake programs for a plugin run as its own process. The fake Herdr writes raw
