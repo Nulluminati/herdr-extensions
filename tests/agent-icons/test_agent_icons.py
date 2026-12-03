@@ -3,9 +3,13 @@ import io
 import json
 import os
 import subprocess
+import sys
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
+from support.paths import PLUGINS
 from support.scripts import load_script
 
 agent_icons = load_script("agent-icons", "agent_icons")
@@ -128,6 +132,80 @@ class AgentIconsTests(unittest.TestCase):
         self.run_main()
         self.assertIn("w1:p2", self.reports())
         self.assertIn("pane not found", self.stderr.getvalue())
+
+
+# Fake programs for a plugin run as its own process. The fake Herdr writes raw
+# UTF-8 and records the raw bytes it receives, so a test sees what a real
+# Herdr would get.
+FAKE_HERDR = """#!{python}
+import os, sys
+from pathlib import Path
+record = Path(os.environ["FAKE_RECORD"])
+arguments = [os.fsencode(argument) for argument in sys.argv[1:]]
+if arguments[:2] == [b"agent", b"list"]:
+    # Herdr writes raw UTF-8 whatever the locale is; labels need not be ASCII.
+    sys.stdout.buffer.write(
+        b'{{"result": {{"agents": [{{"pane_id": "w1:p1", "agent": "claude", "label": "caf\\xc3\\xa9"}}]}}}}'
+    )
+elif arguments[:2] == [b"pane", b"report-metadata"]:
+    (record / "report").write_bytes(b"\\0".join(arguments))
+    sys.stdout.buffer.write(b"{{}}")
+else:
+    sys.exit("unexpected herdr command")
+"""
+
+FAKE_FC_MATCH = """#!/bin/sh
+echo "Herdr Agent Icons Max"
+"""
+
+
+class LocaleTests(unittest.TestCase):
+    """Every agent pane gets its logo whatever the locale is."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        base = Path(temporary.name).resolve()
+        self.record = base / "record"
+        self.record.mkdir()
+        bin_directory = base / "bin"
+        bin_directory.mkdir()
+        for path, source in (
+            (bin_directory / "herdr", FAKE_HERDR),
+            (bin_directory / "fc-match", FAKE_FC_MATCH),
+        ):
+            path.write_text(source.format(python=sys.executable))
+            path.chmod(0o755)
+        self.environment = {
+            "PATH": f"{bin_directory}:{os.environ['PATH']}",
+            "HOME": str(base / "home"),
+            "FAKE_RECORD": str(self.record),
+        }
+
+    def run_plugin(self, locale: dict[str, str]) -> subprocess.CompletedProcess:
+        script = PLUGINS / "agent-icons" / "bin" / "agent_icons.py"
+        return subprocess.run(
+            [os.fsencode(sys.executable), os.fsencode(script)],
+            env={key.encode(): value.encode() for key, value in {**self.environment, **locale}.items()},
+            capture_output=True,
+        )
+
+    def assert_logo(self, locale: dict[str, str]) -> None:
+        result = self.run_plugin(locale)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = (self.record / "report").read_bytes().split(b"\0")
+        self.assertEqual(report[-2:], [b"--token", b"agent_icon=" + "\ue1a0".encode()])
+
+    def test_utf8_locale(self):
+        self.assert_logo({"LC_ALL": "C.UTF-8"})
+
+    def test_ascii_locale(self):
+        self.assert_logo({"LC_ALL": "C", "PYTHONCOERCECLOCALE": "0", "PYTHONUTF8": "0"})
+
+    def test_latin1_locale(self):
+        if "de_DE.iso88591" not in subprocess.run(["locale", "-a"], capture_output=True, text=True).stdout.split():
+            self.skipTest("No Latin-1 locale is installed")
+        self.assert_logo({"LC_ALL": "de_DE.iso88591"})
 
 
 if __name__ == "__main__":

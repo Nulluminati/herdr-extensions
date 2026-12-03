@@ -126,4 +126,9 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    # The logo glyphs are Private Use Area codepoints that a locale that is not UTF-8
+    # cannot encode as an argument, and Herdr writes and reads UTF-8 whatever the
+    # locale is. In UTF-8 mode arguments, pipes and stdio are UTF-8 too.
+    if not sys.flags.utf8_mode:
+        os.execv(sys.executable, [sys.executable, "-X", "utf8", *sys.orig_argv[1:]])
     main()
