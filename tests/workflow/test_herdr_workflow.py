@@ -440,7 +440,7 @@ class DirectoryPromptTests(unittest.TestCase):
 
 
 def fake_launcher(base: Path, repository_names: list[str]) -> tuple[Path, dict[str, str]]:
-    """Create fake herdr, herdr-plus and zoxide plus bare repositories, for a launcher run as its own process."""
+    """Create fake herdr, herdr-plus and zoxide plus Git repositories, for a launcher run as its own process."""
     record = base / "record"
     record.mkdir()
     config = base / "config"
@@ -459,7 +459,7 @@ def fake_launcher(base: Path, repository_names: list[str]) -> tuple[Path, dict[s
         path.chmod(0o755)
     for name in repository_names:
         repository = base / name
-        repository.mkdir()
+        repository.mkdir(parents=True)
         subprocess.run(["git", "init", "--quiet", str(repository)], check=True)
     environment = {
         "PATH": f"{bin_directory}:{os.environ['PATH']}",
@@ -525,7 +525,9 @@ class TrailingWhitespaceTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.base = Path(temporary.name).resolve()
-        self.record, self.environment = fake_launcher(self.base, ["trail ", "nbsp\xa0", "two words"])
+        self.record, self.environment = fake_launcher(
+            self.base, ["trail ", "nbsp\xa0", "two words", "parent /inner", "home "]
+        )
 
     def run_open(self, name: str) -> subprocess.CompletedProcess:
         script = PLUGINS / "workflow" / "bin" / "herdr_workflow.py"
@@ -563,6 +565,22 @@ class TrailingWhitespaceTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         label = f"implementation · {self.base / 'two words'}".encode()
         self.assertEqual((self.record / "label").read_bytes(), label)
+
+    def test_a_parent_directory_whose_name_ends_with_whitespace_still_opens(self):
+        # The whitespace sits inside the label, so the trim cannot hide it from Herdr Plus.
+        result = self.run_open("parent /inner")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        label = f"implementation · {self.base / 'parent /inner'}".encode()
+        self.assertEqual((self.record / "label").read_bytes(), label)
+
+    def test_a_home_directory_whose_name_ends_with_whitespace_refuses(self):
+        # display_path shows the home directory as ~, so the label alone survives the trim.
+        # Herdr Plus also trims the working directory it expands, so the path must pass too.
+        self.environment["HOME"] = str(self.base / "home ")
+        result = self.run_open("home ")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("'home '", result.stderr.decode())
+        self.assertFalse((self.record / "label").exists())
 
 
 class PullRequestReferenceTests(unittest.TestCase):

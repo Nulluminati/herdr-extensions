@@ -69,5 +69,6 @@ To show the tokens, add them to a sidebar row in `~/.config/herdr/config.toml`. 
 - Pull request review supports github.com only, not GitHub Enterprise.
 - The launcher cannot open a repository whose path is not valid UTF-8. It shows an error with the path.
 - `list-repositories` leaves out a repository whose path starts or ends with a space. A space can be part of a directory name, so type that path at the directory prompt. The prompt keeps the line as typed.
+- The launcher cannot open a repository whose directory name ends with whitespace. Herdr Plus trims the name it is given, so it cannot find the project. Rename the directory and open it again.
 - The launcher ignores `GIT_DIR`, `GIT_WORK_TREE` and the other Git redirect variables when it finds a repository. Unset them to open a work tree that has no `.git` of its own.
 - A refresh skips a workspace whose report fails or takes more than 5 seconds. It writes the error to standard error and continues with the next workspace.
