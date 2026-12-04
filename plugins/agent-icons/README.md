@@ -93,6 +93,8 @@ The plugin keeps its state in the plugin state folder, `~/.local/state/herdr/plu
 |---|---|
 | `sequence.json` | The last `--seq` value sent to Herdr. Each report uses a higher value, also after the clock steps back. All hook runs share it. |
 
+A run outside Herdr has no state folder. It sends the clock time as `--seq` and does not write `sequence.json`.
+
 ## Known limits
 
 - Font only. When `fc-match` does not find the font, the plugin clears the token and shows no icon. There is no text fallback.
