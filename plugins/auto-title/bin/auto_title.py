@@ -281,8 +281,10 @@ def program_name(pane_id: str) -> str | None:
         info = herdr("pane", "process-info", "--pane", pane_id).get("process_info", {})
     except TitleError:
         return None
+    # The foreground group starts with its leader, such as the `sh -c` wrapper of a
+    # layout pane. The last process is the deepest child: the program the user sees.
     processes = info.get("foreground_processes") or []
-    return processes[0].get("name") if processes else None
+    return processes[-1].get("name") if processes else None
 
 
 def choose_title(panes: list[dict], config: dict, prefix: str = "") -> dict | None:

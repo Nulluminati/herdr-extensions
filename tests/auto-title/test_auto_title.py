@@ -181,6 +181,8 @@ class FakeHerdr:
         self.panes = fixture("pane_list.json")
         self.workspaces = fixture("workspace_list.json")
         self.programs = {"w1:p2": "fish", "w1:p3": "nvim", "w1:p5": "herdboard"}
+        # Pane IDs whose process-info reply is a whole fixture file, in place of a program name.
+        self.process_infos = {}
         self.calls = []
         self.error = None
         # Tab IDs whose rename fails, as for a tab that the user closed after the snapshot.
@@ -209,6 +211,8 @@ class FakeHerdr:
         if arguments == ["workspace", "list"]:
             return reply(self.workspaces)
         if arguments[:3] == ["pane", "process-info", "--pane"]:
+            if arguments[3] in self.process_infos:
+                return reply(fixture(self.process_infos[arguments[3]]))
             program = self.programs.get(arguments[3])
             if program is None:
                 raise auto_title.TitleError('{"error":{"code":"pane_not_found"}}')
@@ -357,6 +361,12 @@ class ReconcileTests(HerdrTestCase):
     def test_max_length_cuts_the_title(self):
         auto_title.reconcile({"tabs": {}, "reset": []}, {"max_length": 10, "poll_seconds": 2.0})
         self.assertEqual(self.herdr.tab("w1:t1")["label"], "Herdboard…")
+
+    def test_program_behind_a_shell_wrapper_names_the_tab(self):
+        # A layout pane or `herdr pane run` starts the program as `sh -c '<program>; exec $SHELL'`.
+        self.herdr.process_infos["w1:p3"] = "process_info_wrapper.json"
+        auto_title.reconcile({"tabs": {}, "reset": []}, CONFIG)
+        self.assertEqual(self.herdr.tab("w1:t2")["label"], "yazi")
 
     def test_no_title_leaves_the_tab(self):
         self.herdr.programs.pop("w1:p3")
