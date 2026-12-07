@@ -375,6 +375,18 @@ class StateTests(HerdrTestCase):
         (self.state_dir / "tabs.json").write_text("{not json")
         self.assertEqual(auto_title.load_state(self.state_dir), {"tabs": {}, "reset": []})
 
+    def test_load_drops_damaged_entries(self):
+        state = {"tabs": {"w1:t1": "written", "w1:t2": {"written": "x"}}, "reset": [{"tab": "w1:t3"}, "w1:t4"]}
+        (self.state_dir / "tabs.json").write_text(json.dumps(state))
+        self.assertEqual(
+            auto_title.load_state(self.state_dir), {"tabs": {"w1:t2": {"written": "x"}}, "reset": ["w1:t4"]}
+        )
+
+    def test_tick_renames_a_tab_with_a_damaged_record(self):
+        (self.state_dir / "tabs.json").write_text(json.dumps({"tabs": {"w1:t1": "written"}, "reset": []}))
+        auto_title.tick(self.state_dir, CONFIG)
+        self.assertEqual(self.herdr.tab("w1:t1")["label"], "Herdboard tveq auto tab titles")
+
     def test_tick_saves_the_state(self):
         auto_title.tick(self.state_dir, CONFIG)
         state = auto_title.load_state(self.state_dir)
@@ -549,6 +561,11 @@ class ActionTests(HerdrTestCase):
         self.assertEqual(auto_title.main(["reset"]), 0)
         self.assertEqual(self.herdr.tab("w1:t4")["label"], "herdboard")
         self.assertEqual(self.notifications(), [["Auto title", "--body", "Tab herdboard is automatic again"]])
+
+    def test_reset_with_a_damaged_record(self):
+        (self.state_dir / "tabs.json").write_text(json.dumps({"tabs": {"w1:t1": "written"}, "reset": []}))
+        self.assertEqual(auto_title.main(["reset"]), 0)
+        self.assertEqual(self.herdr.tab("w1:t1")["label"], "Herdboard tveq auto tab titles")
 
     def test_reset_uses_the_pane_from_the_context(self):
         os.environ["HERDR_PLUGIN_CONTEXT_JSON"] = json.dumps({"focused_pane_id": "w1:p5"})

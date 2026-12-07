@@ -133,7 +133,11 @@ def load_state(state_dir: Path) -> dict:
         or not isinstance(state.get("reset"), list)
     ):
         return empty_state()
-    return state
+    # Drop the damaged entries too: the passes read each record as an object and each mark as a tab id.
+    return {
+        "tabs": {tab_id: record for tab_id, record in state["tabs"].items() if isinstance(record, dict)},
+        "reset": [tab_id for tab_id in state["reset"] if isinstance(tab_id, str)],
+    }
 
 
 @contextlib.contextmanager
