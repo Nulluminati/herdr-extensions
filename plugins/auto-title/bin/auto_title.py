@@ -339,7 +339,14 @@ def tick(state_dir: Path, config: dict) -> None:
         return
     with state_lock(state_dir):
         state = load_state(state_dir)
-        if reconcile(state, config):
+        try:
+            changed = reconcile(state, config)
+        except BaseException:
+            # Keep the records of the tabs that the pass renamed before it stopped.
+            # Without them the plugin takes those labels for the user's.
+            save_state(state_dir, state)
+            raise
+        if changed:
             save_state(state_dir, state)
 
 
@@ -358,6 +365,8 @@ def run(state_dir: Path, config: dict) -> int:
         except BlockingIOError:
             return 0
         (state_dir / "poller.pid").write_text(str(os.getpid()))
+        # Stop with SystemExit, so a pass in progress saves its state before the poller ends.
+        signal.signal(signal.SIGTERM, lambda signum, frame: sys.exit(0))
         return poll(state_dir, config)
 
 
@@ -451,8 +460,10 @@ def reset(state_dir: Path, config: dict) -> None:
         state = load_state(state_dir)
         if tab_id not in state["reset"]:
             state["reset"].append(tab_id)
-        reconcile(state, config)
-        save_state(state_dir, state)
+        try:
+            reconcile(state, config)
+        finally:
+            save_state(state_dir, state)
     label = (state["tabs"].get(tab_id) or {}).get("written") or tab_id
     notify(f"Tab {label} is automatic again")
 

@@ -3,6 +3,7 @@ import fcntl
 import io
 import json
 import os
+import signal
 import subprocess
 import tempfile
 import threading
@@ -170,6 +171,10 @@ class OwnedTests(unittest.TestCase):
         self.assertTrue(auto_title.owned({"tab_id": "w1:t1", "label": "my tab"}, state))
 
 
+class NoHandler(BaseException):
+    """Ends the poll loop in a test: the poller catches every Exception."""
+
+
 class FakeHerdr:
     def __init__(self):
         self.tabs = fixture("tab_list.json")
@@ -178,6 +183,8 @@ class FakeHerdr:
         self.programs = {"w1:p2": "fish", "w1:p3": "nvim", "w1:p5": "herdboard"}
         self.calls = []
         self.error = None
+        # Tab IDs whose rename fails, as for a tab that the user closed after the snapshot.
+        self.rename_errors = {}
         self.plugins = [{"plugin_id": "nulluminati.auto-title", "enabled": True}]
 
     def tab(self, tab_id):
@@ -209,6 +216,8 @@ class FakeHerdr:
             info["result"]["process_info"]["foreground_processes"][0]["name"] = program
             return reply(info)
         if arguments[:2] == ["tab", "rename"]:
+            if arguments[2] in self.rename_errors:
+                raise self.rename_errors.pop(arguments[2])
             self.tab(arguments[2])["label"] = arguments[3]
             return reply({"result": {}})
         if arguments[:2] == ["notification", "show"]:
@@ -383,6 +392,31 @@ class StateTests(HerdrTestCase):
         self.assertFalse(worker.is_alive())
         self.assertEqual(len(self.herdr.renames()), 3)
 
+    def test_failed_rename_keeps_the_records_of_earlier_renames(self):
+        self.herdr.rename_errors["w1:t2"] = auto_title.TitleError('{"error":{"code":"tab_not_found"}}')
+        with self.assertRaises(auto_title.TitleError):
+            auto_title.tick(self.state_dir, CONFIG)
+        state = auto_title.load_state(self.state_dir)
+        self.assertEqual(state["tabs"]["w1:t1"], {"written": "Herdboard tveq auto tab titles"})
+        pane = self.herdr.panes["result"]["panes"][0]
+        pane["tokens"]["claude_session_name"] = "Renamed session"
+        auto_title.tick(self.state_dir, CONFIG)
+        self.assertEqual(self.herdr.tab("w1:t1")["label"], "Renamed session")
+
+    def test_stopped_pass_keeps_the_records_of_earlier_renames(self):
+        # The SIGTERM handler of the poller raises SystemExit in the middle of a pass.
+        self.herdr.rename_errors["w1:t2"] = SystemExit(0)
+        with self.assertRaises(SystemExit):
+            auto_title.tick(self.state_dir, CONFIG)
+        state = auto_title.load_state(self.state_dir)
+        self.assertEqual(state["tabs"]["w1:t1"], {"written": "Herdboard tveq auto tab titles"})
+
+    def test_unchanged_pass_does_not_write_the_state(self):
+        auto_title.tick(self.state_dir, CONFIG)
+        (self.state_dir / "tabs.json").unlink()
+        auto_title.tick(self.state_dir, CONFIG)
+        self.assertFalse((self.state_dir / "tabs.json").exists())
+
     def test_paused_tick_renames_nothing(self):
         (self.state_dir / "paused").touch()
         auto_title.tick(self.state_dir, CONFIG)
@@ -422,6 +456,11 @@ class LogTests(HerdrTestCase):
 
 
 class PollerTests(HerdrTestCase):
+    def setUp(self):
+        super().setUp()
+        # run() installs a SIGTERM handler in the test process.
+        self.addCleanup(signal.signal, signal.SIGTERM, signal.getsignal(signal.SIGTERM))
+
     def test_second_poller_exits_when_the_lock_is_held(self):
         with (self.state_dir / "poller.lock").open("w") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -472,6 +511,18 @@ class PollerTests(HerdrTestCase):
         with patch.object(auto_title, "tick") as tick:
             self.assertEqual(auto_title.run(self.state_dir, CONFIG), 0)
         tick.assert_not_called()
+
+    def test_sigterm_ends_the_poller_with_system_exit(self):
+        def tick(state_dir, config):
+            # Call the handler, not os.kill: without a handler, SIGTERM ends the test run.
+            handler = signal.getsignal(signal.SIGTERM)
+            if not callable(handler):
+                raise NoHandler
+            handler(signal.SIGTERM, None)
+
+        with patch.object(auto_title, "tick", tick), patch.object(auto_title.time, "sleep"):
+            with self.assertRaises(SystemExit):
+                auto_title.run(self.state_dir, CONFIG)
 
     def test_start_detaches_a_run_child(self):
         with patch.object(auto_title.subprocess, "Popen") as popen:
@@ -536,6 +587,16 @@ class ActionTests(HerdrTestCase):
         auto_title.main(["doctor"])
         [[_, _, body]] = self.notifications()
         self.assertIn("Poller: not running, paused", body)
+
+    def test_failed_reset_keeps_the_mark_and_earlier_renames(self):
+        self.herdr.tab("w1:t1")["focused"] = False
+        self.herdr.tab("w1:t4")["focused"] = True
+        self.herdr.rename_errors["w1:t2"] = auto_title.TitleError('{"error":{"code":"tab_not_found"}}')
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(auto_title.main(["reset"]), 1)
+        state = auto_title.load_state(self.state_dir)
+        self.assertEqual(state["reset"], ["w1:t4"])
+        self.assertEqual(state["tabs"]["w1:t1"], {"written": "Herdboard tveq auto tab titles"})
 
     def test_failed_action_reports_the_error(self):
         self.herdr.error = "boom"
