@@ -100,6 +100,40 @@ def session_log(agent: dict) -> Path | None:
     return found[-1] if found else None
 
 
+def session_id(path: Path) -> str | None:
+    """The session id in the first line of a log: its `session_meta`."""
+    try:
+        with path.open("rb") as handle:
+            entry = json.loads(handle.readline())
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    payload = entry.get("payload") if isinstance(entry, dict) and entry.get("type") == "session_meta" else None
+    if not isinstance(payload, dict):
+        return None
+    # Older Codex versions write only `id`, which is then the session id.
+    value = payload.get("session_id") or payload.get("id")
+    return value if isinstance(value, str) else None
+
+
+def subagent_logs(path: Path) -> list[Path]:
+    """The logs of the subagents of the session whose log is `path`.
+
+    A Codex subagent writes its own log, named with its own id, that carries the session id of its parent.
+    """
+    wanted = session_id(path)
+    if wanted is None:
+        return []
+    root = codex_home() / "sessions"
+    # A subagent starts after its parent, so its log is in the parent's day folder or a later one.
+    # Skip the earlier folders: reading the first line of every old log on each refresh adds up.
+    start = path.parent.relative_to(root).as_posix() if path.parent.is_relative_to(root) else ""
+    logs = []
+    for other in sorted(root.glob("*/*/*/rollout-*.jsonl")):
+        if other != path and other.parent.relative_to(root).as_posix() >= start and session_id(other) == wanted:
+            logs.append(other)
+    return logs
+
+
 def read_usage(path: Path) -> tuple[list[tuple[str | None, dict]], dict | None]:
     """The model and the token use of each model call, and the last token count with a context size."""
     model = None
@@ -182,7 +216,10 @@ def tokens(pane: dict) -> tuple[str | None, str | None]:
     path = session_log(pane)
     if path is None:
         return None, None
+    # The context window is the pane's own: its log only. The cost is the session's: subagents too.
     calls, last = read_usage(path)
+    for other in subagent_logs(path):
+        calls += read_usage(other)[0]
     context = None
     window = (last or {}).get("model_context_window")
     used = ((last or {}).get("last_token_usage") or {}).get("total_tokens")

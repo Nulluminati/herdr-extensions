@@ -15,6 +15,8 @@ Your Herdr config decides where the tokens show.
 
 Codex writes a token count to its session log (`~/.codex/sessions/<year>/<month>/<day>/rollout-*.jsonl`) after each model call. Herdr knows the session ID of each Codex pane, so the plugin finds the log of that pane.
 
+A Codex subagent writes its own log, which carries the session ID of its parent. The cost adds the model calls of these logs. The context share comes from the pane's own log only.
+
 Codex does not report a cost. On a ChatGPT plan it does not bill per token. The plugin prices each model call with pi's price list (`~/.pi/agent/models-store.json`, provider `openai-codex`, else `openai`), the same way pi prices its own calls. If you change the model during a session, each call gets the price of its own model. Calls of a model that pi does not list add no cost. If no call has a price, the cost token does not show. The cost is an estimate of the API price, not a charge.
 
 ## Install

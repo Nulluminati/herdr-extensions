@@ -87,6 +87,18 @@ class CodexUsageTests(unittest.TestCase):
         self.run_main()
         self.assertEqual(self.reports()["w1:p1"], ["--token", "codex_context=ctx 22%", "--token", "codex_cost=$0.300"])
 
+    def test_the_cost_adds_the_calls_of_subagents_in_their_own_logs(self):
+        # The subagent log, a day later, shares the session id: one gpt-6.1-mini call ($0.140).
+        # Another session's log on that day is not counted. The context comes from the pane's own log.
+        self.panes = [codex("w1:p1", session="s-parent")]
+        self.run_main()
+        self.assertEqual(self.reports()["w1:p1"], ["--token", "codex_context=ctx 22%", "--token", "codex_cost=$0.440"])
+
+    def test_a_subagent_does_not_add_to_another_session(self):
+        self.panes = [codex("w1:p1", session="s-other")]
+        self.run_main()
+        self.assertEqual(self.reports()["w1:p1"], ["--token", "codex_context=ctx 22%", "--token", "codex_cost=$0.300"])
+
     def test_a_torn_utf8_line_costs_one_line_not_the_run(self):
         # A Codex process killed mid-write leaves a last line that stops inside a multi-byte character.
         self.panes = [codex("w1:p1", session="s-torn"), codex("w1:p3", session="s-1")]
