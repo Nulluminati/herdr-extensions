@@ -1009,6 +1009,19 @@ class TreeTests(unittest.TestCase):
                 [f"default-layout: alpha/dev: no such directory {Path(root) / 'docs'}; using {root}"],
             )
 
+    def test_an_unknown_user_in_the_tab_working_dir_falls_back_once_for_its_panes(self):
+        with tempfile.TemporaryDirectory() as root:
+            tab = {"name": "dev", "working_dir": "~nosuchuser/docs", "panes": [{"agent": "pi"}, {"split": "right"}]}
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                tree = default_layout.tab_tree(tab, root, "alpha/dev")
+            self.assertEqual(tree["first"]["cwd"], root)
+            self.assertEqual(tree["second"]["cwd"], root)
+            self.assertEqual(
+                output.getvalue().splitlines(),
+                [f"default-layout: alpha/dev: cannot expand ~nosuchuser/docs; using {root}"],
+            )
+
     def test_a_tab_working_dir_that_leaves_the_project_falls_back(self):
         with tempfile.TemporaryDirectory() as root:
             output = io.StringIO()

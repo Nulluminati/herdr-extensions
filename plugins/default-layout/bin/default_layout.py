@@ -417,7 +417,7 @@ def project_dir(project: dict) -> Path:
     return Path(project["path"]).expanduser()
 
 
-def outside_project(working_dir: str, root: Path) -> bool:
+def outside_project(working_dir: Path, root: Path) -> bool:
     """True when a relative working_dir climbs out of the project path.
 
     An absolute working_dir may point anywhere, because the user names that
@@ -425,10 +425,9 @@ def outside_project(working_dir: str, root: Path) -> bool:
     the pane falls back to the project path instead. Both sides are resolved
     first, so a symbolic link inside the project cannot lead a pane outside it.
     """
-    found = Path(working_dir).expanduser()
-    if found.is_absolute():
+    if working_dir.is_absolute():
         return False
-    return not (root / found).resolve().is_relative_to(root.resolve())
+    return not (root / working_dir).resolve().is_relative_to(root.resolve())
 
 
 # Layout trees
@@ -459,10 +458,15 @@ def pane_cwd(pane: dict, project_path, where: str, default_cwd: Path | None = No
     if not pane.get("working_dir"):
         return root if default_cwd is None else default_cwd
     working_dir = pane["working_dir"]
-    # An absolute working_dir replaces the project path in the join.
-    cwd = root / Path(working_dir).expanduser()
     prefix = f"{where}: " if where else ""
-    if outside_project(working_dir, root):
+    try:
+        expanded = Path(working_dir).expanduser()
+    except RuntimeError:
+        print(f"default-layout: {prefix}cannot expand {working_dir}; using {root}")
+        return root
+    # An absolute working_dir replaces the project path in the join.
+    cwd = root / expanded
+    if outside_project(expanded, root):
         print(f"default-layout: {prefix}working_dir {working_dir} is outside the project; using {root}")
         return root
     if cwd.is_dir():
