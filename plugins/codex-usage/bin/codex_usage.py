@@ -29,7 +29,7 @@ PRICE_PROVIDERS = ("openai-codex", "openai")
 
 
 def command(argv: list[str]):
-    return subprocess.run(argv, check=True, capture_output=True, text=True, timeout=30)
+    return subprocess.run(argv, check=True, capture_output=True, encoding="utf-8", timeout=30)
 
 
 def herdr_bin() -> str:

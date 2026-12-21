@@ -3,8 +3,10 @@ import io
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from support.paths import ROOT
@@ -80,6 +82,37 @@ class CodexUsageTests(unittest.TestCase):
                 "w1:p1": ["--token", "codex_context=ctx 60%", "--token", "codex_cost=$0.457"],
             },
         )
+
+    def test_utf8_pane_title_in_ascii_locale(self):
+        state = Path(os.environ["HERDR_PLUGIN_STATE_DIR"])
+        pane = {**codex("w1:p1"), "title": "café"}
+        reply = json.dumps({"result": {"panes": [pane]}}, ensure_ascii=False)
+        herdr = state / "herdr"
+        herdr.write_text(
+            '#!/bin/sh\ncase "$1 $2" in\n'
+            f"  \"pane list\") echo '{reply}' ;;\n"
+            '  "pane report-metadata") printf "%s\\n" "$@" > "$HERDR_PLUGIN_STATE_DIR/report" ;;\n'
+            "  *) exit 1 ;;\nesac\n",
+            encoding="utf-8",
+        )
+        herdr.chmod(0o755)
+        result = subprocess.run(
+            [sys.executable, codex_usage.__file__],
+            env={
+                **os.environ,
+                "HERDR_BIN_PATH": str(herdr),
+                "LC_ALL": "C",
+                "PYTHONCOERCECLOCALE": "0",
+                "PYTHONUTF8": "0",
+            },
+            capture_output=True,
+            timeout=10,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, b"")
+        report = (state / "report").read_text().splitlines()
+        self.assertEqual(report[2], "w1:p1")
+        self.assertEqual(report[7:], ["--token", "codex_context=ctx 60%", "--token", "codex_cost=$0.457"])
 
     def test_unknown_model_shows_context_only(self):
         os.environ["PI_CODING_AGENT_DIR"] = str(FIXTURES / "missing")
