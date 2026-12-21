@@ -742,6 +742,49 @@ class SpecTests(DefaultLayoutTestCase):
             """)
         self.assertEqual(problems, [])
 
+    def test_unknown_keys_stop_startup_before_any_work(self):
+        self.write_layout("""
+            theme = "dark"
+            [[projects]]
+            label = "alpha"
+            path = "/tmp"
+            colour = "blue"
+            [[projects.tabs]]
+            name = "shell"
+            panes = []
+            commnad = "bash"
+            [[projects.tabs]]
+            name = "dev"
+            commnad = "nvim"
+            [[projects.tabs.panes]]
+            agnet = "pi"
+            [[projects.tabs.panes]]
+            split = "down"
+            name = "logs"
+            panes = []
+            """)
+        self.assertEqual(self.run_main("default_layout.py", "startup"), 1)
+        self.assertEqual(
+            self.stderr.getvalue().splitlines()[1:],
+            [
+                "  layout: unknown key theme",
+                "  alpha: unknown key colour",
+                "  alpha/shell: unknown key commnad",
+                "  alpha/dev: unknown key commnad",
+                "  alpha/dev: pane 1: unknown key agnet",
+                "  alpha/dev: pane 2: unknown key name",
+                "  alpha/dev: pane 2: unknown key panes",
+            ],
+        )
+        self.assertEqual(self.herdr.commands, [])
+        self.assertEqual(self.herdr.requests, [])
+
+    def test_misspelled_projects_reports_both_problems(self):
+        self.assertEqual(
+            self.problems("[[projets]]"),
+            ["layout: unknown key projets", "the file needs at least one [[projects]] table"],
+        )
+
     def test_every_problem_is_reported_in_one_run(self):
         self.write_layout("""
             [[projects]]

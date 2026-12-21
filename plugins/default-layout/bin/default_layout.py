@@ -33,6 +33,9 @@ CLAIM_KEY = re.compile(r"[A-Za-z0-9._-]+")
 CLAIM_TOKEN = re.compile(r"[0-9a-f]{32}")
 SPLITS = ("down", "right")
 MAX_PANES = 4
+PANE_KEYS = {"label", "command", "agent", "working_dir", "split", "ratio"}
+# Tabs can define a single pane. Misplaced pane keys get specific errors below.
+TAB_KEYS = PANE_KEYS | {"name", "panes"}
 
 # How long a pane may take to settle at a prompt before it counts as busy.
 SETTLE_SECONDS = 5.0
@@ -297,6 +300,10 @@ def is_text(value) -> bool:
     return isinstance(value, str) and bool(value.strip())
 
 
+def unknown_keys(table: dict, where: str, known: set[str]) -> list[str]:
+    return [f"{where}: unknown key {key}" for key in table if key not in known]
+
+
 def pane_problems(pane: dict, where: str, first: bool) -> list[str]:
     problems = []
     for key in ("label", "command", "agent", "working_dir"):
@@ -335,6 +342,7 @@ def tab_problems(tab, where: str) -> list[str]:
             problems.append(f"{where}: name must not be a bare number, which Herdr gives to an unnamed tab")
     else:
         problems.append(f"{where}: name is required")
+    problems += unknown_keys(tab, where, TAB_KEYS)
     panes = tab.get("panes")
     # An empty pane list is a plain tab: `tab_tree` builds one pane from the tab.
     if panes is None or panes == []:
@@ -356,16 +364,18 @@ def tab_problems(tab, where: str) -> list[str]:
     if len(panes) > MAX_PANES:
         problems.append(f"{where}: at most {MAX_PANES} panes, found {len(panes)}")
     for number, pane in enumerate(panes, 1):
-        problems += pane_problems(pane, f"{where}: pane {number}", first=number == 1)
+        pane_where = f"{where}: pane {number}"
+        problems += unknown_keys(pane, pane_where, PANE_KEYS)
+        problems += pane_problems(pane, pane_where, first=number == 1)
     return problems
 
 
 def validate(spec: dict) -> list[str]:
     """Every problem in the layout file, so one run can report them all."""
+    problems = unknown_keys(spec, "layout", {"projects"})
     projects = spec.get("projects")
     if not isinstance(projects, list) or not projects:
-        return ["the file needs at least one [[projects]] table"]
-    problems = []
+        return problems + ["the file needs at least one [[projects]] table"]
     used_labels: dict[str, int] = {}
     for number, project in enumerate(projects, 1):
         where = f"project {number}"
@@ -385,6 +395,7 @@ def validate(spec: dict) -> list[str]:
                 used_labels[where] = number
         else:
             problems.append(f"{where}: label is required")
+        problems += unknown_keys(project, where, {"label", "path", "tabs"})
         if not is_text(project.get("path")):
             problems.append(f"{where}: path is required")
         # Herdr does not refuse a relative cwd: it opens the pane in its own
