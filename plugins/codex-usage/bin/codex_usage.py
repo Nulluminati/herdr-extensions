@@ -13,6 +13,7 @@ Driven by a Herdr event it covers only the pane that the event names.
 A pane that no longer runs Codex has its Codex values cleared.
 """
 
+import fcntl
 import json
 import os
 import subprocess
@@ -233,12 +234,35 @@ def tokens(pane: dict) -> tuple[str | None, str | None]:
     return context, cost
 
 
+def next_sequence() -> int:
+    """Herdr silently ignores reports whose sequence does not increase."""
+    directory = os.environ.get("HERDR_PLUGIN_STATE_DIR")
+    if not directory:
+        # Manual runs outside Herdr have no shared state directory.
+        return time.time_ns()
+    path = Path(directory) / "sequence.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with os.fdopen(os.open(path, os.O_RDWR | os.O_CREAT, 0o644), "r+") as handle:
+        # Startup and event hooks can allocate sequences at the same time.
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        try:
+            last = int(json.loads(handle.read() or "{}").get("last", 0))
+        except (ValueError, TypeError, AttributeError):
+            # A damaged file falls back to the clock.
+            last = 0
+        sequence = max(time.time_ns(), last + 1)
+        handle.seek(0)
+        handle.truncate()
+        json.dump({"last": sequence}, handle)
+    return sequence
+
+
 def report(pane_id: str, context: str | None, cost: str | None) -> None:
     changes = []
     for name, value in ((CONTEXT_TOKEN, context), (COST_TOKEN, cost)):
         changes += ["--token", f"{name}={value}"] if value else ["--clear-token", name]
     command(
-        [herdr_bin(), "pane", "report-metadata", pane_id, "--source", SOURCE, "--seq", str(time.time_ns()), *changes]
+        [herdr_bin(), "pane", "report-metadata", pane_id, "--source", SOURCE, "--seq", str(next_sequence()), *changes]
     )
 
 

@@ -3,6 +3,7 @@ import io
 import json
 import os
 import subprocess
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -19,9 +20,11 @@ def codex(pane_id, session="s-1"):
 
 class CodexUsageTests(unittest.TestCase):
     def setUp(self):
+        state = self.enterContext(tempfile.TemporaryDirectory())
         self.environment = patch.dict(
             os.environ,
             {
+                "HERDR_PLUGIN_STATE_DIR": state,
                 "CODEX_HOME": str(FIXTURES / "codex"),
                 "PI_CODING_AGENT_DIR": str(FIXTURES / "pi"),
             },
@@ -59,6 +62,13 @@ class CodexUsageTests(unittest.TestCase):
                 self.assertEqual(argv[4:6], ["--source", "nulluminati.codex-usage"])
                 result[argv[3]] = argv[8:]
         return result
+
+    def test_update_and_clear_advance_the_sequence_when_the_clock_steps_back(self):
+        with patch.object(codex_usage.time, "time_ns", side_effect=[100, 50, 50]):
+            codex_usage.report("w1:p1", "ctx 10%", "$0.100")
+            codex_usage.report("w1:p1", "ctx 99%", "$9.999")
+            codex_usage.report("w1:p1", None, None)
+        self.assertEqual([int(argv[argv.index("--seq") + 1]) for argv in self.calls], [100, 101, 102])
 
     def test_codex_pane_gets_context_and_estimated_cost(self):
         self.run_main()
