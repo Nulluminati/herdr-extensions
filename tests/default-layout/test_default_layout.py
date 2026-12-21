@@ -3,6 +3,7 @@ import fcntl
 import io
 import json
 import os
+import shlex
 import socket
 import stat
 import subprocess
@@ -1497,6 +1498,43 @@ class SocketCallTests(DefaultLayoutTestCase):
 
 
 class StartupTests(DefaultLayoutTestCase):
+    def test_startup_reads_and_prints_utf8_labels_in_ascii_locale(self):
+        self.write_layout(f"""
+            [[projects]]
+            label = "café"
+            path = "{self.project_a}"
+            [[projects.tabs]]
+            name = "shell"
+            """)
+        self.herdr.add_workspace("café", {"shell": [{"cwd": str(self.project_a), "agent": "pi"}]})
+        binary = self.dir / "herdr"
+        script = ["#!/bin/sh", 'case "$*" in']
+        for args in ("session list --json", "api snapshot", "workspace list"):
+            reply = self.herdr.command(["herdr", *args.split()])
+            # Emit raw UTF-8, not JSON escapes, regardless of the child process locale.
+            data = json.dumps(json.loads(reply.stdout), ensure_ascii=False)
+            script.append(f"  '{args}') printf '%s\\n' {shlex.quote(data)} ;;")
+        binary.write_text("\n".join([*script, "  *) exit 1 ;;", "esac\n"]), encoding="utf-8")
+        binary.chmod(0o755)
+        result = subprocess.run(
+            [sys.executable, default_layout.__file__, "startup"],
+            env={
+                "HERDR_PLUGIN_CONFIG_DIR": str(self.config_dir),
+                "HERDR_BIN_PATH": str(binary),
+                "XDG_CONFIG_HOME": str(self.dir),
+                "HERDR_SOCKET_PATH": str(self.dir / "herdr.sock"),
+                "LC_ALL": "C",
+                "PYTHONCOERCECLOCALE": "0",
+                "PYTHONUTF8": "0",
+            },
+            capture_output=True,
+            encoding="utf-8",
+            timeout=10,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, "")
+        self.assertEqual(result.stdout, "default-layout: café already open\n")
+
     def test_fresh_session_creates_every_missing_project(self):
         self.two_projects()
         self.fresh_home()

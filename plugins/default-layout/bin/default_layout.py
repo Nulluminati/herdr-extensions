@@ -1330,4 +1330,7 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
+    # Herdr sends UTF-8 regardless of the locale. Use it for pipes, paths and printed labels too.
+    if not sys.flags.utf8_mode:
+        os.execv(sys.executable, [sys.executable, "-X", "utf8", *sys.orig_argv[1:]])
     sys.exit(main(sys.argv))
