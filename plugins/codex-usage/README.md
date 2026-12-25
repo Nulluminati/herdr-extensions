@@ -58,6 +58,16 @@ Then run `herdr server reload-config`.
 
 The values do not change while a turn runs. They catch up when the agent changes state.
 
+## State
+
+The plugin keeps its state in the plugin state folder, `~/.local/state/herdr/plugins/nulluminati.codex-usage/`:
+
+| File | Content |
+|---|---|
+| `sequence.json` | The last `--seq` value sent to Herdr. Each report uses a higher value, also after the clock steps back. All hook runs share it. |
+
+A run outside Herdr has no state folder. It sends the clock time as `--seq` and does not write `sequence.json`.
+
 ## Limits
 
 - `CODEX_HOME` and `PI_CODING_AGENT_DIR` change where the plugin looks, as they do for Codex and pi.
